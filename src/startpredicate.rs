@@ -279,7 +279,11 @@ pub fn predicate_for_re(re: &ir::Regex) -> StartPredicate {
 /// \return the bytes every match of `n` must begin with, if they are fewer than all of them.
 /// The match must consume at least one byte: a node that may match the empty string has none.
 pub fn first_bytes(n: &Node) -> Option<ByteBitmap> {
-    let bitmap = match compute_start_predicate(n)? {
+    let first = compute_first(n);
+    if first.nullable {
+        return None;
+    }
+    let bitmap = match first.pred? {
         AbstractStartPredicate::Arbitrary => return None,
         AbstractStartPredicate::Sequence(bytes) => ByteBitmap::new(&bytes[..1.min(bytes.len())]),
         AbstractStartPredicate::Set(bitmap) => *bitmap,
