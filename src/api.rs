@@ -486,7 +486,38 @@ impl Regex {
     /// Panics if `start` is not on a UTF-8 character boundary of `text`, as
     /// for [`Regex::find_from`]. An out-of-range `start` is
     /// [`BudgetedMatch::NoMatch`].
-    pub fn find_from_budgeted(&self, text: &str, start: usize, budget: u64) -> BudgetedMatch {
+    pub fn find_from_budgeted(&self, text: &str, start: usize, mut budget: u64) -> BudgetedMatch {
+        use crate::exec::Executor;
+        assert!(
+            start >= text.len() || text.is_char_boundary(start),
+            "start index is not on a char boundary"
+        );
+        let exec = <backends::DefaultExecutor as Executor>::new(&self.cr, text);
+        run_budgeted(exec, start, &mut budget)
+    }
+
+    /// Like [`Regex::find_from_budgeted`], but spends `budget` in place: what
+    /// the search did not use is left in it, so one budget can bound a whole
+    /// series of searches.
+    ///
+    /// ```rust
+    /// use regress::{BudgetedMatch, Regex};
+    /// let re = Regex::new(r"a+b").unwrap();
+    /// let hay = "a".repeat(100);
+    /// let mut budget = 1_000_000;
+    /// assert!(matches!(re.find_from_with_budget(&hay, 0, &mut budget), BudgetedMatch::NoMatch));
+    /// assert!(budget < 1_000_000);
+    /// ```
+    ///
+    /// # Panics
+    ///
+    /// As for [`Regex::find_from_budgeted`].
+    pub fn find_from_with_budget(
+        &self,
+        text: &str,
+        start: usize,
+        budget: &mut u64,
+    ) -> BudgetedMatch {
         use crate::exec::Executor;
         assert!(
             start >= text.len() || text.is_char_boundary(start),
@@ -704,14 +735,14 @@ impl Regex {
         &self,
         text: &[u16],
         start: usize,
-        budget: u64,
+        mut budget: u64,
     ) -> BudgetedMatch {
         let input = Utf16Input::new(text, self.cr.flags.unicode_or_unicode_sets());
         let exec = classicalbacktrack::BacktrackExecutor::new(
             input,
             MatchAttempter::new(&self.cr, input.left_end()),
         );
-        run_budgeted(exec, input.match_start(start), budget)
+        run_budgeted(exec, input.match_start(start), &mut budget)
     }
 
     /// Search UCS-2 `text` from code unit index `start`, giving up after
@@ -723,14 +754,14 @@ impl Regex {
         &self,
         text: &[u16],
         start: usize,
-        budget: u64,
+        mut budget: u64,
     ) -> BudgetedMatch {
         let input = Ucs2Input::new(text, self.cr.flags.unicode_or_unicode_sets());
         let exec = classicalbacktrack::BacktrackExecutor::new(
             input,
             MatchAttempter::new(&self.cr, input.left_end()),
         );
-        run_budgeted(exec, start, budget)
+        run_budgeted(exec, start, &mut budget)
     }
 
     /// Replaces the first match of the regex in `text` with the replacement string.
@@ -1038,15 +1069,17 @@ pub use pattern_impl::*;
 fn run_budgeted<Input: indexing::InputIndexer>(
     mut exec: classicalbacktrack::BacktrackExecutor<'_, Input>,
     start: usize,
-    budget: u64,
+    budget: &mut u64,
 ) -> BudgetedMatch {
     use crate::exec::MatchProducer;
-    exec.set_backtrack_budget(budget);
+    exec.set_backtrack_budget(*budget);
     let Some(pos) = exec.initial_position(start) else {
         return BudgetedMatch::NoMatch;
     };
     let mut next_start = None;
-    match exec.next_match(pos, &mut next_start) {
+    let found = exec.next_match(pos, &mut next_start);
+    *budget = exec.backtrack_budget();
+    match found {
         Some(m) => BudgetedMatch::Match(m),
         None if exec.budget_exhausted() => BudgetedMatch::BudgetExhausted,
         None => BudgetedMatch::NoMatch,

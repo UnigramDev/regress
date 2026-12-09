@@ -236,3 +236,37 @@ fn str_start_inside_a_character_panics() {
     let re = Regex::with_flags(r".", "u").unwrap();
     let _ = re.find_from_budgeted("é!", 1, 1_000);
 }
+
+/// A budget spent in place bounds a series of searches together: each one
+/// takes what it used, and the one that runs out says so.
+#[test]
+fn a_budget_spent_in_place_is_shared() {
+    let re = Regex::new(r"a+b").unwrap();
+    let hay = "a".repeat(200);
+    let mut budget = u64::MAX;
+    assert!(matches!(
+        re.find_from_with_budget(&hay, 0, &mut budget),
+        BudgetedMatch::NoMatch
+    ));
+    let one_search = u64::MAX - budget;
+    assert!(one_search > 0);
+
+    let mut budget = one_search * 2;
+    for _ in 0..2 {
+        assert!(matches!(
+            re.find_from_with_budget(&hay, 0, &mut budget),
+            BudgetedMatch::NoMatch
+        ));
+    }
+    assert_eq!(budget, 0);
+    assert!(matches!(
+        re.find_from_with_budget(&hay, 0, &mut budget),
+        BudgetedMatch::BudgetExhausted
+    ));
+
+    let mut budget = 1_000;
+    match re.find_from_with_budget("xxab", 0, &mut budget) {
+        BudgetedMatch::Match(m) => assert_eq!(m.range(), 2..4),
+        _ => panic!("expected a match"),
+    }
+}

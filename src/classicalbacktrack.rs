@@ -1330,6 +1330,11 @@ impl<Input: InputIndexer> BacktrackExecutor<'_, Input> {
     pub fn budget_exhausted(&self) -> bool {
         self.matcher.budget_exhausted
     }
+
+    /// The part of the budget the last search did not spend.
+    pub fn backtrack_budget(&self) -> u64 {
+        self.matcher.budget
+    }
 }
 
 impl<Input: InputIndexer> exec::MatchProducer for BacktrackExecutor<'_, Input> {
